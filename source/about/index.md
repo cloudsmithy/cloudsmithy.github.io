@@ -38,6 +38,7 @@ Homelab 爱好者，家里自建 DC，Kubernetes 狂热玩家，OpenID Connect �
 - 🐳 [Docker Hub](https://hub.docker.com/u/cloudsmithy)
 - 📚 [InfoQ 技术征文主页](https://www.infoq.cn/u/awscom/)
 - 🐱 [懒猫论坛文集](https://playground.lazycat.cloud/#/user-profile/459/dynamic)
+- [懒猫微服 (LZCOS) 对接瓦力方程智能 UPS](https://www.wallecube.com/docs/nas/lazycat/)
 
 ## 🎤 社区演讲与活动
 
