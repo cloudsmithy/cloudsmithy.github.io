@@ -65,12 +65,6 @@ hexo.extend.tag.register('tag_directory', () => {
 
 // Include navigation in the HTML so it also works after PJAX navigation.
 hexo.extend.filter.register('after_render:html', (html, data) => {
-  if (!html.includes('class="all-tags-link"')) {
-    const count = hexo.locals.get('tags').length
-    html = html.replace(/(<div class="card-tag-cloud">[\s\S]*?<\/div>)/i, cloud =>
-      cloud + `<a class="all-tags-link" href="${href('/tags/')}">全部 ${count} 个标签 <span aria-hidden="true">→</span></a>`
-    )
-  }
   const currentTag = data?.page?.tag
   if (!currentTag || html.includes('id="tag-archive-nav"')) return html
   const landing = Number(data.page.current || 1) === 1 && !/\/page\/\d+\//.test(data.path || '')

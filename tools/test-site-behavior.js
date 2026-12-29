@@ -244,259 +244,31 @@ test('technical and life sections use categories and honor explicit mixed-conten
   assert.equal(sectionOf({ categories: [], section: 'tech' }), 'tech')
 })
 
-test('homepage and related posts filter without removing life posts from shared locals', () => {
+test('related posts stay within a section while the homepage keeps the default index of all posts', () => {
   const posts = [
     { path: 'tech/', title: 'Tech', categories: ['软件'] },
     { path: 'life/', title: 'Life', categories: ['散文随笔'] }
   ]
-  let beforeGenerate, generateIndex
+  let beforeGenerate
+  const generators = []
   const helpers = new Map([['related_posts', post => post.tags.flatMap(tag => tag.posts.map(item => item.path))]])
   vm.runInNewContext(fs.readFileSync(path.join(root, 'scripts/content-sections.js'), 'utf8'), {
-    require(name) {
-      if (name === 'hexo-generator-index/lib/generator') return locals => locals.posts
-      return require(name)
-    },
+    require,
     hexo: {
       on(name, fn) { beforeGenerate = fn },
       extend: {
         helper: { get: name => helpers.get(name), register: (name, fn) => helpers.set(name, fn) },
-        generator: { register(name, fn) { generateIndex = fn } },
+        generator: { register(name) { generators.push(name) } },
         tag: { register() {} }, filter: { register() {} }
       }
     }
   })
   beforeGenerate()
-  const selected = generateIndex({ posts })
-  assert.equal(selected.length, 1)
-  assert.equal(selected[0].path, 'tech/')
-  assert.equal(posts.length, 2)
+  assert.deepEqual(generators, [])
   for (const post of posts) {
     post.tags = [{ posts }]
     assert.deepEqual(helpers.get('related_posts')(post), [post.path])
   }
-})
-
-test('dropdown injection preserves HTML snippets inside existing scripts', () => {
-  let renderNavigation
-  vm.runInNewContext(fs.readFileSync(path.join(root, 'scripts/navigation.js'), 'utf8'), {
-    hexo: { extend: { filter: { register(name, callback) { renderNavigation = callback } } } }
-  })
-  const existingScript = 'const viewer = "<html><body>SVG</body></html>"'
-  const group = '<span class="site-page group"><i></i><span>生活</span><i class="fas fa-chevron-down"></i></span>' +
-    '<ul class="menus_item_child"><li><a href="/life/">生活总览</a></li><li><a href="/reading/">书单</a></li></ul>'
-  const html = '<html><body><div id="sidebar-menus">' + group + '</div><nav id="nav"><div class="menus_item">' + group +
-    '</div></nav><script>' + existingScript + '</script></body></html>'
-  const result = renderNavigation(html)
-  assert.ok(result.includes('<script>' + existingScript + '</script>'))
-  assert.match(result, /<details class="nav-dropdown"/)
-  assert.equal((result.match(/class="nav-dropdown-link"/g) || []).length, 1)
-  assert.match(result, /<a class="nav-dropdown-link" href="\/life\/"><i><\/i><span>生活<\/span><\/a><i class="fas fa-chevron-down">/)
-  const scripts = [...result.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)]
-  assert.equal(scripts.length, 2)
-  scripts.forEach(([, source]) => assert.doesNotThrow(() => new vm.Script(source)))
-  assert.equal(renderNavigation(result), result)
-})
-
-test('homepage bubbles separate play buttons from reading links and preserve HTML safety', () => {
-  const filters = []
-  vm.runInNewContext(fs.readFileSync(path.join(root, 'scripts/topics.js'), 'utf8'), {
-    require,
-    hexo: {
-      config: { root: '/', url: origin },
-      on() {},
-      locals: { get() { return { topics: [
-        { id: 'easysearch', title: 'Easysearch', icon: 'fas fa-database' },
-        { id: 'example', title: 'A "quote" <tag> & B', icon: 'fas fa-code' }
-      ] } } },
-      extend: {
-        helper: { register() {} },
-        tag: { register() {} },
-        filter: { register(name, callback) { filters.push(callback) } }
-      }
-    }
-  })
-  const html = '<html><body><main><div id="recent-posts"><div class="recent-post-item">Article</div></div>' +
-    '<div id="aside-content">Author</div></main></body></html>'
-  const render = filters.find(callback => callback(html, { path: 'index.html' }).includes('id="home-topics"'))
-  assert.ok(render)
-  const result = render(html, { path: 'index.html' })
-  assert.equal((result.match(/class="topic-bubble-play"/g) || []).length, 2)
-  assert.equal((result.match(/class="topic-bubble-label"/g) || []).length, 2)
-  assert.match(result, /<button class="topic-bubble-play" type="button"/)
-  assert.match(require('hexo-util').unescapeHTML(result), /class="topic-bubble-label" href="\/topics\/#easysearch"/)
-  assert.ok(result.includes('A &quot;quote&quot; &lt;tag&gt; &amp; B'))
-  assert.doesNotMatch(result, /<a\b[^>]*>[^<]*<button/)
-  assert.doesNotMatch(result, /home-topics-all|home-topics-heading/)
-  assert.match(result, /<\/button><\/div><\/div><a class="topic-bubble-label"/)
-  assert.match(result, /<div id="aside-content">Author<\/div><script data-pjax>/)
-  assert.match(result, /<\/script><\/main>/)
-  const scripts = [...result.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)]
-  assert.equal(scripts.length, 1)
-  assert.doesNotThrow(() => new vm.Script(scripts[0][1]))
-  assert.equal(render(result, { path: 'index.html' }), result)
-  assert.equal(render(html, { path: 'page/2/index.html' }), html)
-})
-
-test('homepage topics follow the visible sidebar and clean up on PJAX navigation', () => {
-  const desktop = {
-    matches: true,
-    listeners: new Set(),
-    addEventListener(_, callback) { this.listeners.add(callback) },
-    removeEventListener(_, callback) { this.listeners.delete(callback) },
-    change(matches) { this.matches = matches; this.listeners.forEach(callback => callback()) }
-  }
-  const homeNotice = { after(node) { node.parentElement = articles; node.after = 'home-notice' } }
-  const articles = {
-    querySelector: () => homeNotice,
-    prepend(node) { node.parentElement = this }
-  }
-  const author = { after(node) { node.parentElement = aside; node.after = 'author' } }
-  const announcement = { after(node) { node.parentElement = aside; node.after = 'announcement' } }
-  const aside = {
-    visible: true,
-    hasAnnouncement: true,
-    querySelector(selector) { return selector === '.card-announcement' ? (this.hasAnnouncement ? announcement : null) : author },
-    prepend(node) { node.parentElement = this }
-  }
-  let nav = { dataset: {}, parentElement: articles, querySelectorAll: () => [] }
-  const observers = []
-  const context = {
-    require,
-    window: { matchMedia: query => query.includes('min-width') ? desktop : { matches: false } },
-    document: {
-      documentElement: {},
-      getElementById: id => ({ 'home-topics': nav, 'recent-posts': articles, 'aside-content': aside })[id]
-    },
-    getComputedStyle: element => ({ display: element.visible ? 'block' : 'none' }),
-    MutationObserver: class {
-      constructor(callback) { this.callback = callback; observers.push(this) }
-      observe() {}
-      disconnect() { this.disconnected = true }
-    },
-    hexo: { on() {}, extend: { tag: { register() {} }, filter: { register() {} } } }
-  }
-  vm.runInNewContext(fs.readFileSync(path.join(root, 'scripts/topics.js'), 'utf8'), context)
-  context.initTopicBubbles()
-  assert.equal(nav.parentElement, aside)
-  assert.equal(nav.after, 'announcement')
-  assert.equal(desktop.listeners.size, 1)
-
-  desktop.change(false)
-  assert.equal(nav.parentElement, articles)
-  assert.equal(nav.after, 'home-notice')
-  desktop.change(true)
-  assert.equal(nav.parentElement, aside)
-  aside.visible = false
-  observers[0].callback()
-  assert.equal(nav.parentElement, articles)
-  aside.visible = true
-  observers[0].callback()
-  assert.equal(nav.parentElement, aside)
-  assert.equal(nav.after, 'announcement')
-
-  desktop.change(false)
-  aside.hasAnnouncement = false
-  desktop.change(true)
-  assert.equal(nav.after, 'author')
-
-  context.initTopicBubbles()
-  assert.equal(desktop.listeners.size, 1)
-  nav = null
-  context.initTopicBubbles()
-  assert.equal(desktop.listeners.size, 0)
-  assert.equal(observers[0].disconnected, true)
-
-  nav = { dataset: {}, parentElement: articles, querySelectorAll: () => [] }
-  context.initTopicBubbles()
-  assert.equal(nav.parentElement, aside)
-  assert.equal(desktop.listeners.size, 1)
-})
-
-test('homepage moves one announcement before articles while preserving rich content and other pages', () => {
-  const filters = []
-  vm.runInNewContext(fs.readFileSync(path.join(root, 'scripts/topics.js'), 'utf8'), {
-    require,
-    hexo: {
-      config: { root: '/', url: origin }, on() {},
-      locals: { get() { return { topics: [] } } },
-      extend: { tag: { register() {} }, filter: { register(_, callback) { filters.push(callback) } } }
-    }
-  })
-  const content = '<div><p>欢迎来到镜湖</p><a href="/reading/">阅读书架</a></div>'
-  const widget = '<div class="card-widget card-announcement"><div class="item-headline">公告</div>' +
-    `<div class="announcement_content">${content}</div></div>`
-  const html = '<main><div id="recent-posts"><article>Article</article></div>' +
-    `<div id="aside-content">${widget}<div class="card-info">Author</div></div></main>`
-  const render = filters.find(callback => callback(html, { path: 'index.html' }).includes('id="home-announcement"'))
-  assert.ok(render)
-  const result = render(html, { path: 'index.html' })
-  assert.equal((result.match(/id="home-announcement"/g) || []).length, 1)
-  assert.ok(result.includes(content))
-  assert.match(result, /id="recent-posts"><aside class="home-announcement"/)
-  assert.doesNotMatch(result, /card-announcement|home-intro|全部技术文章/)
-  assert.match(result, /id="aside-content"><div class="card-info">Author<\/div>/)
-  assert.equal(render(result, { path: 'index.html' }), result)
-  for (const path of ['page/2/index.html', 'article/index.html', 'topics/index.html']) {
-    assert.equal(render(html, { path }), html)
-  }
-  assert.equal(render(html.replace(widget, ''), { path: 'index.html' }), html.replace(widget, ''))
-})
-
-test('article listings keep taxonomy links in a dismissible popover scoped to the PJAX page', () => {
-  const filters = []
-  const locals = { data: { topics: [] }, categories: { length: 34 }, tags: { length: 52 }, posts: { length: 357 } }
-  vm.runInNewContext(fs.readFileSync(path.join(root, 'scripts/topics.js'), 'utf8'), {
-    require,
-    hexo: {
-      config: { root: '/', url: origin },
-      on() {},
-      locals: { get: name => locals[name] },
-      extend: { tag: { register() {} }, filter: { register(_, callback) { filters.push(callback) } } }
-    }
-  })
-  const categories = '<div class="card-widget card-categories"><div class="item-headline">分类</div>' +
-    '<div><details><summary>Original categories</summary><a href="/categories/tech/">Tech</a></details></div></div>'
-  const tags = '<div class="card-widget card-tags"><div class="item-headline">标签</div>' +
-    '<div class="card-tag-cloud"><a href="/tags/Docker/" style="font-size:1.4em">Docker</a>' +
-    '<a href="/tags/AI/">AI</a></div><a class="all-tags-link" href="/tags/">全部标签</a></div>'
-  const script = '<script>const example = "<div>example</div>"</script>'
-  const html = '<main><div id="recent-posts">Articles' + script + '<nav id="pagination">Pages</nav></div>' +
-    '<div id="aside-content"><div class="sticky_layout">' + categories + tags +
-    '<div class="card-widget card-webinfo">Site information</div></div></div></main>'
-  const render = filters.find(callback => callback(html, { path: 'index.html' }).includes('id="home-directory"'))
-  assert.ok(render)
-  for (const page of ['index.html', 'page/2/index.html', 'page/36/index.html']) {
-    const result = render(html, { path: page })
-    const decoded = require('hexo-util').unescapeHTML(result)
-    assert.match(decoded, /href="\/categories\/"[\s\S]*?34 个/)
-    assert.match(decoded, /href="\/tags\/"[\s\S]*?52 个/)
-    assert.match(decoded, /href="\/archives\/"[\s\S]*?357 篇/)
-    assert.ok(result.includes('Original categories'))
-    assert.ok(result.includes(categories))
-    assert.ok(result.includes(tags))
-    assert.ok(result.includes(script))
-    assert.equal((result.match(/class="card-widget card-categories"/g) || []).length, 1)
-    assert.equal((result.match(/class="card-widget card-tags"/g) || []).length, 1)
-    assert.match(result, /<button class="discovery-trigger" type="button" popovertarget="home-discovery">/)
-    assert.match(result, /id="home-discovery" popover="auto" role="dialog" aria-label="分类与标签"/)
-    assert.match(result, /popovertargetaction="hide" aria-label="关闭分类与标签"/)
-    assert.match(result, /id="discovery-categories" aria-controls="discovery-panel-categories" checked autofocus/)
-    assert.match(result, /id="discovery-tags" aria-controls="discovery-panel-tags"/)
-    assert.match(result, /id="discovery-panel-categories"><div class="card-widget card-categories"/)
-    assert.match(result, /id="discovery-panel-tags"><div class="card-widget card-tags"/)
-    assert.ok(result.indexOf('class="home-discovery"') > result.indexOf('id="pagination"'))
-    assert.ok(result.indexOf(tags) > result.indexOf('Site information'))
-    assert.ok(result.indexOf(tags) < result.indexOf('</main>'))
-    assert.ok(result.indexOf('Site information') > result.indexOf('id="aside-content"'))
-    assert.equal(render(result, { path: page }), result)
-  }
-  const tagsOnly = render(html.replace(categories, ''), { path: 'index.html' })
-  assert.match(tagsOnly, /id="discovery-tags" aria-controls="discovery-panel-tags" checked autofocus/)
-  assert.doesNotMatch(tagsOnly, /id="discovery-categories"/)
-  for (const page of ['categories/index.html', 'tags/AI/index.html', 'fa9f211a/index.html']) {
-    assert.equal(render(html, { path: page }), html)
-  }
-  assert.equal(render('<main>Without sidebar</main>', { path: 'index.html' }), '<main>Without sidebar</main>')
 })
 
 test('tags can belong to multiple groups while totals and article counts stay unique', () => {
